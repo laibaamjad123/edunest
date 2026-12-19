@@ -16,6 +16,29 @@ const r = Router();
 // Match the 10 trailing digits so 0300..., +92300... and 92300... are the same person.
 const tail = (p) => normalizePhone(p).slice(-10);
 
+function chatwootPhone(e) {
+  const candidates = [
+    e.sender?.phone_number,
+    e.conversation?.meta?.sender?.phone_number,
+    e.conversation?.contact_inbox?.source_id,
+  ];
+  for (const candidate of candidates) {
+    const digits = String(candidate || '').replace(/\D/g, '');
+    if (digits.length >= 10) return normalizePhone(digits);
+  }
+
+  const custom = e.conversation?.meta?.sender?.custom_attributes || e.sender?.custom_attributes || {};
+  const jid = custom.waha_whatsapp_jid || custom.waha_whatsapp_chat_id || custom.waha_whatsapp_lid;
+  if (jid) {
+    const digits = String(jid).replace(/\D/g, '');
+    if (digits.length >= 10) return normalizePhone(digits);
+  }
+
+  const json = JSON.stringify(e);
+  const match = json.match(/(?:^|[^0-9])(92\d{10})(?:[^0-9]|$)/);
+  return match ? normalizePhone(match[1]) : null;
+}
+
 /** Work out who is messaging: the owner, a parent family, or unknown. */
 export async function identify(phone) {
   const t = tail(phone);
@@ -86,7 +109,7 @@ r.post('/chatwoot/bot', integrationAuth, asyncH(async (req, res) => {
   if (e.event !== 'message_created' || e.message_type !== 'incoming' || !chatwootEnabled()) return;
   const conversationId = e.conversation?.id;
   if (e.conversation?.status && e.conversation.status !== 'pending') return; // a human already owns it
-  const phone = e.sender?.phone_number || e.conversation?.meta?.sender?.phone_number || e.conversation?.contact_inbox?.source_id;
+  const phone = chatwootPhone(e);
   try {
     const out = await handleInbound(phone, String(e.content || ''));
     if (out.handled === 'helpdesk') {
