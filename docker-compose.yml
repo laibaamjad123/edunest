@@ -1,0 +1,112 @@
+# EduNest full stack.
+#   docker compose up -d                      -> app + MongoDB + WAHA + n8n
+#   docker compose --profile chatwoot up -d   -> also Chatwoot (Postgres + Redis + web + worker)
+# Copy .env.example to .env first and fill the secrets.
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongo:/data/db]
+
+  api:
+    build: ./server
+    restart: unless-stopped
+    depends_on: [mongo]
+    environment:
+      PORT: 5000
+      MONGO_URI: mongodb://mongo:27017/edunest
+      JWT_SECRET: ${JWT_SECRET}
+      CLIENT_URL: ${PUBLIC_URL:-http://localhost:8080}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      AI_MODEL: ${AI_MODEL:-claude-opus-5-5}
+      INTEGRATION_API_KEY: ${INTEGRATION_API_KEY}
+      WAHA_URL: http://waha:3000
+      WAHA_SESSION: default
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      N8N_NOTIFY_WEBHOOK: http://n8n:5678/webhook/edunest-notify
+      CHATWOOT_URL: ${CHATWOOT_URL:-http://chatwoot:3000}
+      CHATWOOT_ACCOUNT_ID: ${CHATWOOT_ACCOUNT_ID:-1}
+      CHATWOOT_BOT_TOKEN: ${CHATWOOT_BOT_TOKEN}
+
+  web:
+    build: ./client
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["8080:80"]
+
+  # WhatsApp HTTP API: scan the QR once at http://localhost:3000/dashboard with the school's own number
+  waha:
+    image: devlikeapro/waha:latest
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    environment:
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WHATSAPP_DEFAULT_ENGINE: WEBJS
+      WHATSAPP_HOOK_URL: http://n8n:5678/webhook/waha-inbound
+      WHATSAPP_HOOK_EVENTS: message
+      WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME:-admin}
+      WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD}
+    volumes: [waha:/app/.sessions]
+
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    ports: ["5678:5678"]
+    environment:
+      GENERIC_TIMEZONE: Asia/Karachi
+      TZ: Asia/Karachi
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      EDUNEST_API: http://api:5000
+      EDUNEST_INTEGRATION_KEY: ${INTEGRATION_API_KEY}
+      WAHA_URL: http://waha:3000
+      WAHA_API_KEY: ${WAHA_API_KEY}
+      WAHA_SESSION: default
+    volumes:
+      - n8n:/home/node/.n8n
+      - ./integrations/n8n:/workflows:ro
+
+  # ---- Chatwoot (optional, profile "chatwoot") ----
+  chatwoot-postgres:
+    profiles: [chatwoot]
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment: { POSTGRES_DB: chatwoot, POSTGRES_USER: chatwoot, POSTGRES_PASSWORD: "${CHATWOOT_DB_PASSWORD}" }
+    volumes: [chatwoot-pg:/var/lib/postgresql/data]
+
+  chatwoot-redis:
+    profiles: [chatwoot]
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  chatwoot:
+    profiles: [chatwoot]
+    image: chatwoot/chatwoot:latest
+    restart: unless-stopped
+    depends_on: [chatwoot-postgres, chatwoot-redis]
+    ports: ["3001:3000"]
+    command: sh -c "bundle exec rails db:chatwoot_prepare && bundle exec rails s -p 3000 -b 0.0.0.0"
+    environment: &chatwoot-env
+      SECRET_KEY_BASE: ${CHATWOOT_SECRET_KEY_BASE}
+      FRONTEND_URL: ${CHATWOOT_PUBLIC_URL:-http://localhost:3001}
+      POSTGRES_HOST: chatwoot-postgres
+      POSTGRES_USERNAME: chatwoot
+      POSTGRES_PASSWORD: ${CHATWOOT_DB_PASSWORD}
+      POSTGRES_DATABASE: chatwoot
+      REDIS_URL: redis://chatwoot-redis:6379
+      RAILS_ENV: production
+      INSTALLATION_ENV: docker
+
+  chatwoot-worker:
+    profiles: [chatwoot]
+    image: chatwoot/chatwoot:latest
+    restart: unless-stopped
+    depends_on: [chatwoot]
+    command: bundle exec sidekiq -C config/sidekiq.yml
+    environment: *chatwoot-env
+
+volumes:
+  mongo:
+  waha:
+  n8n:
+  chatwoot-pg:
