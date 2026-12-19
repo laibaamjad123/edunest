@@ -43,11 +43,19 @@ services:
     environment:
       WAHA_API_KEY: ${WAHA_API_KEY}
       WHATSAPP_DEFAULT_ENGINE: WEBJS
+      WAHA_APPS_ON: chatwoot
+      WAHA_APPS_ENABLED: "True"
+      WAHA_API_KEY_PLAIN: ${WAHA_API_KEY}
+      REDIS_URL: redis://waha-redis:6379
       WHATSAPP_HOOK_URL: http://n8n:5678/webhook/waha-inbound
       WHATSAPP_HOOK_EVENTS: message
       WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME:-admin}
       WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD}
     volumes: [waha:/app/.sessions]
+
+  waha-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
 
   n8n:
     image: n8nio/n8n:latest
