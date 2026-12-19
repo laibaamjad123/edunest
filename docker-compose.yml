@@ -35,11 +35,11 @@ services:
     depends_on: [api]
     ports: ["8080:80"]
 
-  # WhatsApp HTTP API: scan the QR once at http://localhost:3000/dashboard with the school's own number
+  # WhatsApp HTTP API: scan the QR once at http://localhost:3002/dashboard with the school's own number
   waha:
     image: devlikeapro/waha:latest
     restart: unless-stopped
-    ports: ["3000:3000"]
+    ports: ["3002:3000"]
     environment:
       WAHA_API_KEY: ${WAHA_API_KEY}
       WHATSAPP_DEFAULT_ENGINE: WEBJS
@@ -52,7 +52,7 @@ services:
   n8n:
     image: n8nio/n8n:latest
     restart: unless-stopped
-    ports: ["5678:5678"]
+    ports: ["5679:5678"]
     environment:
       GENERIC_TIMEZONE: Asia/Karachi
       TZ: Asia/Karachi

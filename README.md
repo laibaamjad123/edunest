@@ -78,8 +78,8 @@ docker compose exec api node src/seed.js   # optional demo data
 ```
 
 * App: http://localhost:8080
-* WAHA dashboard: http://localhost:3000/dashboard. Start the `default` session and scan the QR with the **school's own WhatsApp number**.
-* n8n: http://localhost:5678. Import the three files from `integrations/n8n/` (they are also mounted at `/workflows`), then activate them.
+* WAHA dashboard: http://localhost:3002/dashboard. Start the `default` session and scan the QR with the **school's own WhatsApp number**.
+* n8n: http://localhost:5679. Import the three files from `integrations/n8n/` (they are also mounted at `/workflows`), then activate them.
 * Chatwoot (optional): `docker compose --profile chatwoot up -d`, then open http://localhost:3001.
 
 ## Modules
