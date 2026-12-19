@@ -11,6 +11,17 @@ export function aiEnabled() {
   return Boolean(process.env.GEMINI_API_KEY || process.env.AI_ENABLED === 'true');
 }
 
+function geminiSchema(schema) {
+  if (!schema || typeof schema !== 'object') return schema;
+  if (Array.isArray(schema)) return schema.map(geminiSchema);
+  const cleaned = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'additionalProperties' || key === '$schema') continue;
+    cleaned[key] = typeof value === 'object' ? geminiSchema(value) : value;
+  }
+  return cleaned;
+}
+
 // One conversation per user (web) or per phone number (WhatsApp). Only plain text turns are stored.
 const ConversationSchema = new mongoose.Schema({
   schoolId: mongoose.Schema.Types.ObjectId, key: { type: String, index: true },
@@ -30,7 +41,7 @@ export async function callClaude(params) {
   const functionDeclarations = (params.tools || []).map((tool) => ({
     name: tool.name,
     description: tool.description,
-    parameters: tool.input_schema,
+    parameters: geminiSchema(tool.input_schema),
   }));
   const contents = (params.messages || []).map((message) => ({
     role: message.role === 'assistant' ? 'model' : 'user',
@@ -41,14 +52,19 @@ export async function callClaude(params) {
           ? { text: part.text }
           : part.type === 'tool_result'
             ? { functionResponse: { name: part.tool_use_id, response: { result: part.content } } }
-            : { text: JSON.stringify(part) })
+            : part.type === 'tool_use'
+              ? {
+                functionCall: { name: part.name, args: part.input || {}, id: part.id },
+                ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
+              }
+              : { text: JSON.stringify(part) })
         : [{ text: JSON.stringify(message.content) }],
   }));
 
   const generationConfig = { temperature: 0.2 };
   if (params.output_config?.format?.type === 'json_schema') {
     generationConfig.responseMimeType = 'application/json';
-    generationConfig.responseSchema = params.output_config.format.schema;
+    generationConfig.responseSchema = geminiSchema(params.output_config.format.schema);
   }
 
   const body = {
@@ -64,13 +80,24 @@ export async function callClaude(params) {
   const parts = candidate?.content?.parts || [];
   const calls = parts
     .filter((part) => part.functionCall)
-    .map((part) => ({ id: part.functionCall.name, name: part.functionCall.name, input: part.functionCall.args || {} }));
+    .map((part) => ({
+      id: part.functionCall.id || part.functionCall.name,
+      name: part.functionCall.name,
+      input: part.functionCall.args || {},
+      thoughtSignature: part.thoughtSignature,
+    }));
 
   return {
     stop_reason: calls.length ? 'tool_use' : 'end_turn',
     content: [
       ...parts.filter((part) => part.text).map((part) => ({ type: 'text', text: part.text })),
-      ...calls.map((call) => ({ type: 'tool_use', id: call.id, name: call.name, input: call.input })),
+      ...calls.map((call) => ({
+        type: 'tool_use',
+        id: call.id,
+        name: call.name,
+        input: call.input,
+        thoughtSignature: call.thoughtSignature,
+      })),
     ],
   };
 }
