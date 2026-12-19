@@ -1,19 +1,14 @@
-import Anthropic from '@anthropic-ai/sdk';
 import mongoose from 'mongoose';
+import axios from 'axios';
 import { OWNER_TOOLS, PARENT_TOOLS, runTool } from './tools.js';
 import { School } from '../../models/index.js';
 import { today } from '../../utils/helpers.js';
 
-const MODEL = () => process.env.AI_MODEL || 'claude-opus-5-5';
+const MODEL = () => process.env.AI_MODEL || 'gemini-3.5-flash-lite';
 const MAX_TOOL_ROUNDS = 8;
 
-let client;
 export function aiEnabled() {
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE || process.env.AI_ENABLED === 'true');
-}
-function claude() {
-  if (!client) client = new Anthropic(); // resolves ANTHROPIC_API_KEY or an `ant auth login` profile
-  return client;
+  return Boolean(process.env.GEMINI_API_KEY || process.env.AI_ENABLED === 'true');
 }
 
 // One conversation per user (web) or per phone number (WhatsApp). Only plain text turns are stored.
@@ -29,17 +24,58 @@ export const AiConversation = mongoose.models.AiConversation || mongoose.model('
  * so a declined request is retried on a fallback model automatically.
  */
 export async function callClaude(params) {
-  const res = await claude().beta.messages.create({
-    model: MODEL(),
-    max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    ...params,
-  });
-  return res;
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error('GEMINI_API_KEY is not configured');
+
+  const functionDeclarations = (params.tools || []).map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.input_schema,
+  }));
+  const contents = (params.messages || []).map((message) => ({
+    role: message.role === 'assistant' ? 'model' : 'user',
+    parts: typeof message.content === 'string'
+      ? [{ text: message.content }]
+      : Array.isArray(message.content)
+        ? message.content.map((part) => part.type === 'text'
+          ? { text: part.text }
+          : part.type === 'tool_result'
+            ? { functionResponse: { name: part.tool_use_id, response: { result: part.content } } }
+            : { text: JSON.stringify(part) })
+        : [{ text: JSON.stringify(message.content) }],
+  }));
+
+  const generationConfig = { temperature: 0.2 };
+  if (params.output_config?.format?.type === 'json_schema') {
+    generationConfig.responseMimeType = 'application/json';
+    generationConfig.responseSchema = params.output_config.format.schema;
+  }
+
+  const body = {
+    systemInstruction: { parts: [{ text: params.system || '' }] },
+    contents,
+    generationConfig,
+  };
+  if (functionDeclarations.length) body.tools = [{ functionDeclarations }];
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL()}:generateContent?key=${encodeURIComponent(key)}`;
+  const { data } = await axios.post(url, body, { timeout: 120000 });
+  const candidate = data.candidates?.[0];
+  const parts = candidate?.content?.parts || [];
+  const calls = parts
+    .filter((part) => part.functionCall)
+    .map((part) => ({ id: part.functionCall.name, name: part.functionCall.name, input: part.functionCall.args || {} }));
+
+  return {
+    stop_reason: calls.length ? 'tool_use' : 'end_turn',
+    content: [
+      ...parts.filter((part) => part.text).map((part) => ({ type: 'text', text: part.text })),
+      ...calls.map((call) => ({ type: 'tool_use', id: call.id, name: call.name, input: call.input })),
+    ],
+  };
 }
 
-const textOf = (msg) => msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+const textOf = (res) => res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
 
 function systemPrompt(school, ctx) {
   const who = ctx.role === 'parent'
@@ -61,7 +97,7 @@ function systemPrompt(school, ctx) {
  */
 export async function ask(ctx, question, { channel = 'web' } = {}) {
   if (!aiEnabled()) {
-    return { reply: 'The AI assistant is not configured yet. Ask your administrator to set ANTHROPIC_API_KEY on the server.', tools: [] };
+    return { reply: 'The AI assistant is not configured yet. Ask your administrator to set GEMINI_API_KEY on the server.', tools: [] };
   }
   const school = await School.findById(ctx.schoolId).lean();
   if (ctx.role === 'parent' && school?.settings?.parentAI === false) {

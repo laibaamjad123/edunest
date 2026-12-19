@@ -162,7 +162,7 @@ r.get('/status', auth, asyncH(async (req, res) => {
     Outbox.aggregate([{ $match: { schoolId: req.schoolId } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
   ]);
   res.json({
-    ai: { enabled: aiEnabled(), model: process.env.AI_MODEL || 'claude-opus-5-5' },
+    ai: { enabled: aiEnabled(), model: process.env.AI_MODEL || 'gemini-3.5-flash-lite' },
     waha, chatwoot: { configured: chatwootEnabled(), url: process.env.CHATWOOT_URL || null },
     n8n: { configured: Boolean(process.env.N8N_NOTIFY_WEBHOOK), webhook: process.env.N8N_NOTIFY_WEBHOOK || null },
     outbox: Object.fromEntries(counts.map((c) => [c._id, c.n])),
