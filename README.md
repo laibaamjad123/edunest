@@ -1,4 +1,10 @@
-# EduNest: school ERP with an AI assistant (MERN + Claude + WAHA + n8n + Chatwoot)
+# EduNest: school ERP with an AI assistant (MERN + Gemini + WAHA + n8n + Chatwoot)
+
+## Live deployment
+
+- Production: https://edunest-g353.vercel.app
+- Demo login: `owner@demo.school`
+- Demo password: `demo12345`
 
 A cloud school management system for K-12 private schools: fees and family ledgers, attendance with QR cards,
 exams and report cards, double-entry accounts, payroll, a parent portal, WhatsApp alerts, and a read-only
